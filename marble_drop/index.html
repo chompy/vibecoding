@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Marble Drop</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: #111; overflow: hidden; font-family: 'Segoe UI', sans-serif; }
+canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+function resize() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+}
+resize();
+window.addEventListener('resize', resize);
+
+const LATERAL_SPEED = 0.35;
+const JUMP_FORCE_Y = -10;
+const JUMP_FORCE_X = 5;
+const MARBLE_RADIUS = 12;
+const PLATFORM_H = 10;
+const MAX_PLATFORMS = 300;
+
+let keys = {};
+window.addEventListener('keydown', e => { keys[e.code] = true; if(['Space','ArrowUp','ArrowDown'].includes(e.code)) e.preventDefault(); });
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+const COLORS = ['#FF6B6B','#4ECDC4','#FFE66D','#A8E6CF','#FF8B94','#DDA0DD','#98D8C8','#F7DC6F','#BB8FCE','#85C1E9','#E17055','#6C5CE7','#00B894','#FDCB6E','#E84393','#0984E3'];
+const PARTICLE_COLORS = ['#FF6B6B','#4ECDC4','#FFE66D','#A8E6CF','#FF8B94','#DDA0DD','#E17055','#6C5CE7'];
+
+function lerp(a,b,t) { return a + (b-a)*t; }
+function rand(min,max) { return Math.random()*(max-min)+min; }
+function pick(arr) { return arr[Math.floor(Math.random()*arr.length)]; }
+
+let gameState = 'menu';
+let distance = 0;
+let bestDistance = parseInt(localStorage.getItem('marbleDropBest') || '0');
+
+let marble = {trail: []};
+let platforms = [];
+let particles = [];
+let bgStars = [];
+let shakeAmount = 0;
+let comboCount = 0;
+let comboTimer = 0;
+let difficultyLevel = 0;
+let gameTime = 0;
+let lastGenPlatform = null;
+let sectionsGenerated = 0;
+let totalX = 0;
+let audioCtx = null;
+let noteIndex = 0;
+
+const PENTATONIC = [261.63, 293.66, 329.63, 392.00, 440.00, 523.25, 587.33, 659.25, 783.99, 880.00];
+
+function playLandNote() {
+    if(!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if(audioCtx.state === 'suspended') audioCtx.resume();
+
+    let freq = PENTATONIC[noteIndex % PENTATONIC.length];
+    noteIndex++;
+
+    let osc = audioCtx.createOscillator();
+    let gain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.15);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(audioCtx.currentTime);
+    osc.stop(audioCtx.currentTime + 0.15);
+}
+
+for(let i = 0; i < 300; i++) {
+    bgStars.push({ x: rand(0,800), y: rand(0,800), r: rand(0.5,2), a: rand(0.1,0.5) });
+}
+
+function createPlatform(x, y, w, color) {
+    return { x, y, w, h: PLATFORM_H, color, landed: false };
+}
+
+function generatePlatforms() {
+    let numToGen = Math.min(3, MAX_PLATFORMS - platforms.length + 50);
+
+    for(let n = 0; n < numToGen; n++) {
+        let baseGapH = rand(100, 160) + difficultyLevel * 8;
+        let baseGapW = rand(80, 160) + difficultyLevel * 10;
+
+        let baseW = Math.max(50, 120 - difficultyLevel * 5);
+        let w = rand(baseW * 0.7, baseW);
+
+        let dir = Math.random() > 0.3 ? 1 : -0.5;
+        let nextX = lastGenPlatform.x + baseGapW * (dir + 0.5);
+
+        let slopeVariation = rand(-30, 30);
+        let nextY = lastGenPlatform.y - baseGapH + slopeVariation;
+
+        // Bias toward moving right
+        if(nextX < lastGenPlatform.x) nextX = lastGenPlatform.x + baseGapW * 0.5;
+
+        let color = COLORS[Math.floor(Math.random() * COLORS.length)];
+        let plat = createPlatform(nextX, nextY, w, color);
+        platforms.push(plat);
+        lastGenPlatform = plat;
+
+        // Sometimes add a bonus small platform as shortcut
+        if(Math.random() > 0.75 && difficultyLevel > 2) {
+            let bonusX = nextX + rand(-60, 60);
+            let bonusY = nextY - rand(10, 40);
+            let bonusPlat = createPlatform(bonusX, bonusY, rand(30, 50), COLORS[Math.floor(Math.random()*COLORS.length)]);
+            platforms.push(bonusPlat);
+        }
+    }
+    sectionsGenerated += numToGen;
+}
+
+function initWorld() {
+    platforms = [];
+    particles = [];
+    sectionsGenerated = 0;
+    lastGenPlatform = null;
+    difficultyLevel = 0;
+    gameTime = 0;
+
+    // Starting platform - always at world center
+    let startX = 400, startY = 400;
+    lastGenPlatform = createPlatform(startX, startY, 180, COLORS[0]);
+    lastGenPlatform.landed = true;
+    platforms.push(lastGenPlatform);
+
+    // Generate initial platforms
+    generatePlatforms();
+}
+
+function spawnParticles(x, y, count, color, spread, speed) {
+    for(let i = 0; i < count; i++) {
+        particles.push({
+            x, y,
+            vx: (Math.random()-0.5) * spread * speed,
+            vy: (Math.random()-0.5) * spread * speed - speed * 0.3,
+            life: 1,
+            decay: rand(0.008, 0.025),
+            color: color || pick(PARTICLE_COLORS),
+            size: rand(2, 5)
+        });
+    }
+}
+
+function resetMarble() {
+    let startX = lastGenPlatform ? lastGenPlatform.x : canvas.width/2;
+    let startY = lastGenPlatform ? lastGenPlatform.y - 20 : -20;
+
+    marble = {
+        x: startX,
+        y: startY,
+        vx: 0,
+        vy: 0,
+        radius: MARBLE_RADIUS,
+        rotation: 0,
+        onPlatform: false,
+        trail: [],
+        alive: true,
+        lastPlatformIdx: 0
+    };
+    shakeAmount = 0;
+    comboCount = 0;
+    comboTimer = 0;
+    distance = 0;
+    difficultyLevel = 0;
+    gameTime = 0;
+
+    // Reset landing flags
+    platforms.forEach(p => p.landed = false);
+}
+
+function startGame() {
+    gameState = 'playing';
+    initWorld();
+    resetMarble();
+}
+
+function update() {
+    if(gameState !== 'playing') return;
+    gameTime++;
+
+    if(!marble.alive) {
+        if(distance > bestDistance) {
+            bestDistance = Math.floor(distance);
+            localStorage.setItem('marbleDropBest', bestDistance.toString());
+        }
+        if(keys['Space'] || keys['Enter']) {
+            gameState = 'menu';
+            keys = {};
+        }
+        return;
+    }
+
+    // Increase difficulty over time
+    difficultyLevel = Math.floor(gameTime / 600) + 1;
+
+    // Input
+    if(keys['ArrowLeft'] || keys['KeyA']) marble.vx -= LATERAL_SPEED * 0.5;
+    if(keys['ArrowRight'] || keys['KeyD']) marble.vx += LATERAL_SPEED * 0.5;
+    if((keys['Space'] || keys['ArrowUp'] || keys['KeyW']) && marble.onPlatform) {
+        marble.vy = JUMP_FORCE_Y;
+        marble.vx = JUMP_FORCE_X; // Always jump toward right
+        marble.onPlatform = false;
+        spawnParticles(marble.x, marble.y + marble.radius, 15, null, 1.5, 2);
+        shakeAmount = 3;
+        comboCount++;
+        comboTimer = 60;
+    }
+
+    // Gravity
+    marble.vy += 0.12;
+
+    // Air control (reduced)
+    if(!marble.onPlatform) {
+        marble.vx *= 0.995;
+    }
+    marble.vx *= 0.98;
+    marble.vy *= 0.99;
+
+    marble.x += marble.vx;
+    marble.y += marble.vy;
+
+    // Rotation
+    marble.rotation += marble.vx * 0.1;
+
+    // Trail
+    let speed = Math.sqrt(marble.vx*marble.vx + marble.vy*marble.vy);
+    if(speed > 2) {
+        marble.trail.push({x: marble.x, y: marble.y, life: 1});
+    }
+    marble.trail = marble.trail.filter(t => { t.life -= 0.03; return t.life > 0; });
+
+    // Collision with platforms
+    marble.onPlatform = false;
+    let landedOnIdx = -1;
+
+    for(let i = 0; i < platforms.length; i++) {
+        let p = platforms[i];
+        let left = p.x - p.w/2;
+        let right = p.x + p.w/2;
+        let top = p.y - p.h/2;
+
+        if(marble.x + marble.radius > left && marble.x - marble.radius < right) {
+            // Landing on top
+            if(marble.vy > 0 && marble.y - marble.radius < top + 5 && marble.y - marble.radius > top - 18) {
+                marble.y = top - marble.radius;
+                marble.vy = 0;
+                marble.vx *= 0.9;
+                marble.onPlatform = true;
+                landedOnIdx = i;
+
+                if(!p.landed) {
+                    p.landed = true;
+                    spawnParticles(marble.x, marble.y + marble.radius, 8, p.color, 0.8, 1.5);
+                    playLandNote();
+                }
+
+                if(Math.abs(marble.vx) > 2) {
+                    spawnParticles(marble.x, marble.y + marble.radius, 2, p.color, 0.5, 1);
+                }
+            }
+            // Hitting side
+            else if(marble.y > top && marble.y < top + p.h + 5) {
+                if(marble.x < p.x) {
+                    marble.x = left - marble.radius;
+                    marble.vx = -Math.abs(marble.vx) * 0.4;
+                } else {
+                    marble.x = right + marble.radius;
+                    marble.vx = Math.abs(marble.vx) * 0.4;
+                }
+            }
+        }
+    }
+
+    // Track progress - distance is based on how far right and up we've gone
+    let lastPlat = platforms[platforms.length - 1];
+    if(lastPlat) {
+        distance = Math.max(distance, (lastPlat.x + lastPlat.y * -1) * 0.1);
+    }
+
+    // Generate new platforms ahead of the last one
+    if(platforms.length < MAX_PLATFORMS + 100) {
+        let lastPlat = platforms[platforms.length - 1];
+        let screenRightX = camera.x + canvas.width;
+        if(lastPlat.x < screenRightX + 300) {
+            generatePlatforms();
+        }
+    }
+
+    // Remove platforms that are far behind
+    let behindX = camera.x - 500;
+    platforms = platforms.filter(p => p.x > behindX);
+    if(platforms.length > MAX_PLATFORMS) {
+        platforms = platforms.slice(-MAX_PLATFORMS);
+    }
+
+    // Update particles
+    particles = particles.filter(p => {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.08;
+        p.life -= p.decay;
+        return p.life > 0;
+    });
+
+    // Combo timer
+    if(comboTimer > 0) comboTimer--;
+    if(comboTimer === 0) comboCount = 0;
+
+    // Screen shake
+    if(shakeAmount > 0) { shakeAmount *= 0.85; if(shakeAmount < 0.05) shakeAmount = 0; }
+
+    // Camera - follows player smoothly
+    let targetCamX = marble.x - canvas.width * 0.3;
+    let targetCamY = marble.y - canvas.height * 0.5;
+    camera.x = lerp(camera.x, targetCamX, 0.08);
+    camera.y = lerp(camera.y, targetCamY, 0.08);
+
+    // Game over conditions
+    // 1. Fell too far below camera (camera lags behind)
+    let marbleScreenY = marble.y - camera.y;
+    if(marbleScreenY > canvas.height + 100) {
+        marble.alive = false;
+        spawnParticles(marble.x, marble.y, 60, null, 3, 6);
+        shakeAmount = 15;
+    }
+
+    // 2. Falling continuously for too long (missed all platforms)
+    if(marble.vy > 2) {
+        marble.fallingFrames = (marble.fallingFrames || 0) + 1;
+        if(marble.fallingFrames > 240) {
+            marble.alive = false;
+            spawnParticles(marble.x, marble.y, 60, null, 3, 6);
+            shakeAmount = 15;
+        }
+    } else {
+        marble.fallingFrames = 0;
+    }
+
+    // 3. Fell too far left (behind camera)
+    let marbleScreenX = marble.x - camera.x;
+    if(marbleScreenX < -150) {
+        marble.alive = false;
+        spawnParticles(marble.x, marble.y, 60, null, 3, 6);
+        shakeAmount = 15;
+    }
+
+    // Side bounce on screen edges (not game over, just bounce)
+    if(marbleScreenX < marble.radius) {
+        marble.x = camera.x + marble.radius;
+        marble.vx = Math.abs(marble.vx) * 0.3;
+    }
+    if(marbleScreenX > canvas.width - marble.radius) {
+        marble.x = camera.x + canvas.width - marble.radius;
+        marble.vx = -Math.abs(marble.vx) * 0.3;
+    }
+}
+
+let camera = { x: 0, y: 0 };
+
+function drawRoundedRect(x, y, w, h, r) {
+    r = Math.min(r, w/2, h/2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.fill();
+}
+
+function draw() {
+    ctx.save();
+    if(shakeAmount > 0) {
+        ctx.translate(rand(-shakeAmount, shakeAmount), rand(-shakeAmount, shakeAmount));
+    }
+
+    // Background
+    let grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    grad.addColorStop(0, '#0f0c29');
+    grad.addColorStop(0.5, '#302b63');
+    grad.addColorStop(1, '#24243e');
+    ctx.fillStyle = grad;
+    ctx.fillRect(-30, -30, canvas.width+60, canvas.height+60);
+
+    // Grid lines for depth perception
+    ctx.strokeStyle = 'rgba(255,255,255,0.03)';
+    ctx.lineWidth = 1;
+    let gridSize = 80;
+    let gridOffX = -camera.x % gridSize;
+    let gridOffY = -camera.y % gridSize;
+    for(let x = gridOffX; x < canvas.width; x += gridSize) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+    }
+    for(let y = gridOffY; y < canvas.height; y += gridSize) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
+    }
+
+    // Stars with parallax
+    for(let s of bgStars) {
+        let sx = (s.x - camera.x * s.a * 0.02) % (canvas.width + 100);
+        let sy = (s.y - camera.y * s.a * 0.02) % (canvas.height + 100);
+        if(sx < 0) sx += canvas.width + 100;
+        if(sy < 0) sy += canvas.height + 100;
+        let twinkle = 0.5 + 0.5 * Math.sin(Date.now() * 0.003 + s.x * 0.1);
+        ctx.globalAlpha = s.a * twinkle * 0.5;
+        ctx.fillStyle = '#fff';
+        ctx.beginPath();
+        ctx.arc(sx, sy, s.r, 0, Math.PI*2);
+        ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Danger zone at bottom
+    let dangerGrad = ctx.createLinearGradient(0, canvas.height - 80, 0, canvas.height);
+    dangerGrad.addColorStop(0, 'rgba(255,0,0,0)');
+    dangerGrad.addColorStop(1, 'rgba(255,0,0,0.15)');
+    ctx.fillStyle = dangerGrad;
+    ctx.fillRect(0, canvas.height - 80, canvas.width, 80);
+
+    // Trail
+    for(let t of marble.trail) {
+        let screenX = t.x - camera.x;
+        let screenY = t.y - camera.y;
+        ctx.globalAlpha = t.life * 0.2;
+        ctx.fillStyle = '#4ECDC4';
+        ctx.beginPath();
+        ctx.arc(screenX, screenY, MARBLE_RADIUS * t.life * 0.4, 0, Math.PI*2);
+        ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Platforms
+    for(let p of platforms) {
+        let screenX = p.x - camera.x;
+        let screenY = p.y - camera.y;
+        if(screenX < -200 || screenX > canvas.width + 200 || screenY < -30 || screenY > canvas.height + 30) continue;
+
+        ctx.shadowColor = p.color;
+        ctx.shadowBlur = 6;
+        ctx.fillStyle = p.color;
+        ctx.globalAlpha = 0.8;
+        drawRoundedRect(screenX - p.w/2, screenY - p.h/2, p.w, p.h, 4);
+
+        ctx.shadowBlur = 0;
+        ctx.globalAlpha = 0.25;
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(screenX - p.w/2 + 2, screenY - p.h/2 + 1, p.w - 4, 1.5);
+    }
+    ctx.globalAlpha = 1;
+
+    // Particles
+    for(let p of particles) {
+        let screenX = p.x - camera.x;
+        let screenY = p.y - camera.y;
+        ctx.globalAlpha = p.life;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(screenX, screenY, p.size * p.life, 0, Math.PI*2);
+        ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Marble
+    if(marble.alive) {
+        let screenX = marble.x - camera.x;
+        let screenY = marble.y - camera.y;
+
+        // Shadow
+        ctx.globalAlpha = 0.2;
+        ctx.fillStyle = '#000';
+        ctx.beginPath();
+        ctx.ellipse(screenX + 2, screenY + 3, MARBLE_RADIUS * 0.8, MARBLE_RADIUS * 0.4, 0, 0, Math.PI*2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+
+        // Body
+        let mGrad = ctx.createRadialGradient(
+            screenX - MARBLE_RADIUS*0.35, screenY - MARBLE_RADIUS*0.35, MARBLE_RADIUS*0.05,
+            screenX, screenY, MARBLE_RADIUS
+        );
+        mGrad.addColorStop(0, '#FFD93D');
+        mGrad.addColorStop(0.3, '#FF6B6B');
+        mGrad.addColorStop(0.7, '#FF8E53');
+        mGrad.addColorStop(1, '#C44569');
+        ctx.fillStyle = mGrad;
+        ctx.beginPath();
+        ctx.arc(screenX, screenY, MARBLE_RADIUS, 0, Math.PI*2);
+        ctx.fill();
+
+        // Rotation lines
+        ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+        ctx.lineWidth = 1;
+        for(let i = 0; i < 6; i++) {
+            let angle = marble.rotation + (Math.PI/3)*i;
+            ctx.beginPath();
+            ctx.moveTo(screenX, screenY);
+            ctx.lineTo(screenX + Math.cos(angle) * MARBLE_RADIUS * 0.7, screenY + Math.sin(angle) * MARBLE_RADIUS * 0.7);
+            ctx.stroke();
+        }
+
+        // Highlight
+        ctx.fillStyle = 'rgba(255,255,255,0.5)';
+        ctx.beginPath();
+        ctx.arc(screenX - MARBLE_RADIUS*0.3, screenY - MARBLE_RADIUS*0.3, MARBLE_RADIUS*0.25, 0, Math.PI*2);
+        ctx.fill();
+
+        // Speed sparkles
+        let spd = Math.sqrt(marble.vx*marble.vx + marble.vy*marble.vy);
+        if(spd > 3) {
+            ctx.fillStyle = pick(PARTICLE_COLORS);
+            ctx.globalAlpha = Math.min(0.4, spd * 0.04);
+            for(let i = 0; i < Math.min(4, Math.floor(spd)); i++) {
+                let angle = Math.random() * Math.PI * 2;
+                let dist = MARBLE_RADIUS + rand(1, 5);
+                ctx.beginPath();
+                ctx.arc(screenX + Math.cos(angle)*dist, screenY + Math.sin(angle)*dist, rand(0.5, 2), 0, Math.PI*2);
+                ctx.fill();
+            }
+            ctx.globalAlpha = 1;
+        }
+    }
+
+    ctx.restore();
+
+    // === HUD ===
+    // Score
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 26px "Segoe UI", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`SCORE: ${Math.floor(distance)}`, 20, 42);
+
+    // Combo
+    if(comboTimer > 0 && comboCount > 1) {
+        ctx.font = 'bold 20px "Segoe UI", sans-serif';
+        ctx.fillStyle = `hsl(${comboCount * 30}, 100%, 60%)`;
+        ctx.fillText(`COMBO x${comboCount}`, 20, 70);
+    }
+
+    // Speed
+    let spd = Math.sqrt(marble.vx*marble.vx + marble.vy*marble.vy);
+    ctx.font = '14px "Segoe UI", sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.fillText(`SPEED: ${spd.toFixed(1)}`, 20, 92);
+
+    // Direction arrow hint
+    if(marble.alive) {
+        let nextPlat = null;
+        for(let p of platforms) {
+            if(p.x > marble.x + 50) {
+                nextPlat = p;
+                break;
+            }
+        }
+        if(nextPlat && spd < 2) {
+            let nx = nextPlat.x - camera.x;
+            let ny = nextPlat.y - camera.y;
+            let dirX = nx - (marble.x - camera.x);
+            let dirY = ny - (marble.y - camera.y);
+            let dist = Math.sqrt(dirX*dirX + dirY*dirY);
+            if(dist > 100 && dist < canvas.width * 0.6) {
+                let angle = Math.atan2(dirY, dirX);
+                ctx.globalAlpha = 0.3 + 0.15 * Math.sin(Date.now() * 0.008);
+                ctx.fillStyle = '#FFE66D';
+                ctx.beginPath();
+                ctx.arc(nx, ny, 8, 0, Math.PI*2);
+                ctx.fill();
+                ctx.strokeStyle = '#FFE66D';
+                ctx.lineWidth = 2;
+                ctx.globalAlpha = 0.2;
+                ctx.beginPath();
+                ctx.moveTo(marble.x - camera.x, marble.y - camera.y);
+                ctx.lineTo(nx, ny);
+                ctx.stroke();
+                ctx.globalAlpha = 1;
+            }
+        }
+    }
+
+    // Danger bar
+    let fallProgress = Math.max(0, (marble.y - camera.y - (canvas.height - 200)) / 200);
+    if(fallProgress > 0 && marble.alive) {
+        ctx.fillStyle = `rgba(255,0,0,${fallProgress * 0.3})`;
+        ctx.fillRect(0, 0, canvas.width, 4);
+    }
+
+    // === MENU ===
+    if(gameState === 'menu') {
+        ctx.fillStyle = 'rgba(0,0,0,0.8)';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.textAlign = 'center';
+
+        let titleGrad = ctx.createLinearGradient(canvas.width/2-250, 0, canvas.width/2+250, 0);
+        titleGrad.addColorStop(0, '#FF6B6B');
+        titleGrad.addColorStop(0.5, '#FFE66D');
+        titleGrad.addColorStop(1, '#4ECDC4');
+        ctx.fillStyle = titleGrad;
+        ctx.font = 'bold 68px "Segoe UI", sans-serif';
+        ctx.fillText('MARBLE DROP', canvas.width/2, canvas.height/2 - 90);
+
+        ctx.fillStyle = 'rgba(255,255,255,0.65)';
+        ctx.font = '19px "Segoe UI", sans-serif';
+        ctx.fillText('Roll right. Jump higher. Don\'t fall behind.', canvas.width/2, canvas.height/2 - 30);
+
+        ctx.font = '16px "Segoe UI", sans-serif';
+        ctx.fillStyle = 'rgba(255,255,255,0.45)';
+        ctx.fillText('← → or A/D to steer  |  SPACE or W to jump', canvas.width/2, canvas.height/2 + 10);
+        ctx.fillText('Jump toward the platforms ahead — falling behind = game over', canvas.width/2, canvas.height/2 + 40);
+
+        let pulse = 0.6 + 0.4 * Math.sin(Date.now() * 0.005);
+        ctx.globalAlpha = pulse;
+        ctx.font = 'bold 24px "Segoe UI", sans-serif';
+        ctx.fillStyle = '#FFE66D';
+        ctx.fillText('PRESS SPACE TO START', canvas.width/2, canvas.height/2 + 100);
+        ctx.globalAlpha = 1;
+
+        if(bestDistance > 0) {
+            ctx.fillStyle = 'rgba(255,255,255,0.3)';
+            ctx.font = '15px "Segoe UI", sans-serif';
+            ctx.fillText(`Best: ${Math.floor(bestDistance)}`, canvas.width/2, canvas.height/2 + 140);
+        }
+    }
+
+    // === GAME OVER ===
+    if(gameState === 'gameover' && !marble.alive) {
+        ctx.fillStyle = 'rgba(0,0,0,0.7)';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.textAlign = 'center';
+
+        ctx.fillStyle = '#FF6B6B';
+        ctx.font = 'bold 56px "Segoe UI", sans-serif';
+        ctx.fillText('FALLEN!', canvas.width/2, canvas.height/2 - 65);
+
+        ctx.fillStyle = '#fff';
+        ctx.font = '24px "Segoe UI", sans-serif';
+        ctx.fillText(`Score: ${Math.floor(distance)}`, canvas.width/2, canvas.height/2 - 15);
+
+        ctx.fillStyle = '#FFE66D';
+        ctx.font = '18px "Segoe UI", sans-serif';
+        ctx.fillText(`Best: ${Math.floor(bestDistance)}`, canvas.width/2, canvas.height/2 + 20);
+
+        let pulse = 0.6 + 0.4 * Math.sin(Date.now() * 0.005);
+        ctx.globalAlpha = pulse;
+        ctx.font = 'bold 22px "Segoe UI", sans-serif';
+        ctx.fillStyle = '#4ECDC4';
+        ctx.fillText('PRESS SPACE TO RETRY', canvas.width/2, canvas.height/2 + 80);
+        ctx.globalAlpha = 1;
+    }
+}
+
+function gameLoop() {
+    update();
+
+    if(gameState !== 'playing') {
+        particles = particles.filter(p => {
+            p.x += p.vx;
+            p.y += p.vy;
+            p.vy += 0.08;
+            p.life -= p.decay;
+            return p.life > 0;
+        });
+    }
+
+    if((keys['Space'] || keys['Enter']) && gameState !== 'playing') {
+        startGame();
+    }
+
+    draw();
+    requestAnimationFrame(gameLoop);
+}
+
+// Init camera
+camera.x = -200;
+camera.y = -200;
+initWorld();
+gameLoop();
+</script>
+</body>
+</html>

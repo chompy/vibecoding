@@ -1,0 +1,324 @@
+{{define "base"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{.Title}} - NMealPlan</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <nav class="navbar">
+        <a href="/recipes" class="brand">NMealPlan</a>
+        <div class="nav-links">
+            <a href="/recipes" class="{{if eq .Title "Recipes"}}active{{end}}">Recipes</a>
+            <a href="/mealplan" class="{{if eq .Title "Meal Plan"}}active{{end}}">Meal Plan</a>
+            <a href="/grocery" class="{{if eq .Title "Grocery List"}}active{{end}}">Grocery List</a>
+        </div>
+    </nav>
+    <main class="container">
+        {{if eq .Page "recipes"}}
+            {{template "recipes_content" .}}
+        {{else if eq .Page "recipe_view"}}
+            {{template "recipe_view_content" .}}
+        {{else if eq .Page "recipe_edit"}}
+            {{template "recipe_edit_content" .}}
+        {{else if eq .Page "mealplan"}}
+            {{template "mealplan_content" .}}
+        {{else if eq .Page "grocery"}}
+            {{template "grocery_content" .}}
+        {{end}}
+    </main>
+    <script src="/static/app.js"></script>
+</body>
+</html>
+{{end}}
+
+{{define "recipes_content"}}
+<div class="page-header">
+    <h1>Recipes</h1>
+    <button class="btn btn-primary" onclick="toggleAddForm()">+ Add Recipe</button>
+</div>
+
+<div id="add-form" class="form-panel hidden">
+    <h2>New Recipe</h2>
+    <form action="/recipes" method="POST" id="recipe-form">
+        <div class="form-group">
+            <label for="name">Recipe Name</label>
+            <input type="text" id="name" name="name" required placeholder="e.g. Spaghetti Bolognese">
+        </div>
+        <div class="form-group">
+            <label for="servings">Servings</label>
+            <input type="number" id="servings" name="servings" value="4" min="1">
+        </div>
+        <div class="form-group">
+            <label for="instructions">Instructions</label>
+            <textarea id="instructions" name="instructions" rows="5" placeholder="Step-by-step instructions..."></textarea>
+        </div>
+
+        <div class="form-group">
+            <label>Ingredients</label>
+            <div id="ingredients-container">
+                <div class="ingredient-row">
+                    <input type="text" name="ing_name[]" placeholder="Ingredient name" class="ing-name" required>
+                    <input type="number" name="ing_amount[]" placeholder="Amount" class="ing-amount" step="any" min="0">
+                    <input type="text" name="ing_unit[]" placeholder="Unit (cups, oz, etc)" class="ing-unit">
+                    <button type="button" class="btn btn-small btn-danger" onclick="removeIngredientRow(this)">x</button>
+                </div>
+            </div>
+            <button type="button" class="btn btn-small" onclick="addIngredientRow()">+ Add Ingredient</button>
+        </div>
+
+        <input type="hidden" name="ingredients_json" id="ingredients_json">
+
+        <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Save Recipe</button>
+            <button type="button" class="btn" onclick="toggleAddForm()">Cancel</button>
+        </div>
+    </form>
+</div>
+
+{{if .Recipes}}
+<table class="table">
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Servings</th>
+            <th>Ingredients</th>
+            <th>Actions</th>
+        </tr>
+    </thead>
+    <tbody>
+        {{range .Recipes}}
+        <tr>
+            <td><strong>{{.Name}}</strong></td>
+            <td>{{.Servings}}</td>
+            <td>{{len .Ingredients}} items</td>
+            <td class="actions">
+                <a href="/recipes/view/{{.ID}}" class="btn btn-small">View</a>
+                <a href="/recipes/edit/{{.ID}}" class="btn btn-small">Edit</a>
+                <form action="/recipes/delete/{{.ID}}" method="POST" class="inline" onsubmit="return confirm('Delete this recipe?')">
+                    <button type="submit" class="btn btn-small btn-danger">Delete</button>
+                </form>
+            </td>
+        </tr>
+        {{end}}
+    </tbody>
+</table>
+{{else}}
+<p class="empty-state">No recipes yet. Click "Add Recipe" to get started!</p>
+{{end}}
+{{end}}
+
+{{define "recipe_edit_content"}}
+<div class="page-header">
+    <h1>Edit Recipe</h1>
+</div>
+
+<div class="form-panel">
+    <form action="/recipes/edit/{{.Recipe.ID}}" method="POST" id="recipe-form">
+        <div class="form-group">
+            <label for="name">Recipe Name</label>
+            <input type="text" id="name" name="name" value="{{.Recipe.Name}}" required>
+        </div>
+        <div class="form-group">
+            <label for="servings">Servings</label>
+            <input type="number" id="servings" name="servings" value="{{.Recipe.Servings}}" min="1">
+        </div>
+        <div class="form-group">
+            <label for="instructions">Instructions</label>
+            <textarea id="instructions" name="instructions" rows="5">{{.Recipe.Instructions}}</textarea>
+        </div>
+
+        <div class="form-group">
+            <label>Ingredients</label>
+            <div id="ingredients-container">
+                {{range .Recipe.Ingredients}}
+                <div class="ingredient-row">
+                    <input type="text" name="ing_name[]" value="{{.Name}}" class="ing-name" required>
+                    <input type="number" name="ing_amount[]" value="{{.Amount}}" class="ing-amount" step="any" min="0">
+                    <input type="text" name="ing_unit[]" value="{{.Unit}}" class="ing-unit">
+                    <button type="button" class="btn btn-small btn-danger" onclick="removeIngredientRow(this)">x</button>
+                </div>
+                {{end}}
+            </div>
+            <button type="button" class="btn btn-small" onclick="addIngredientRow()">+ Add Ingredient</button>
+        </div>
+
+        <input type="hidden" name="ingredients_json" id="ingredients_json">
+
+        <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Save Changes</button>
+            <a href="/recipes" class="btn">Cancel</a>
+        </div>
+    </form>
+</div>
+{{end}}
+
+{{define "recipe_view_content"}}
+<div class="page-header">
+    <h1>{{.Recipe.Name}}</h1>
+    <a href="/recipes" class="btn">Back to Recipes</a>
+</div>
+
+<div class="form-panel">
+    <div class="recipe-meta">
+        <span class="meta-item"><strong>Servings:</strong> {{.Recipe.Servings}}</span>
+    </div>
+
+    <h2>Ingredients</h2>
+    {{if .Recipe.Ingredients}}
+    <ul class="ingredient-list">
+        {{range .Recipe.Ingredients}}
+        <li>
+            {{if .Amount}}<span class="qty">{{formatAmount .Amount}} {{.Unit}}</span> {{end}}
+            {{.Name}}
+        </li>
+        {{end}}
+    </ul>
+    {{else}}
+    <p class="empty-state">No ingredients listed.</p>
+    {{end}}
+
+    <h2>Instructions</h2>
+    {{if .Recipe.Instructions}}
+    <div class="instructions">{{.Recipe.Instructions}}</div>
+    {{else}}
+    <p class="empty-state">No instructions listed.</p>
+    {{end}}
+</div>
+{{end}}
+
+{{define "mealplan_content"}}
+<div class="page-header">
+    <h1>Meal Plan</h1>
+    <div>
+        {{if .Weeks}}
+        <form method="GET" action="/mealplan" class="inline">
+            <label for="week-select">Week:</label>
+            <select id="week-select" name="week" onchange="this.form.submit()">
+                {{range .Weeks}}
+                <option value="{{.}}" {{selected . $.WeekStart}}>{{formatDate .}}</option>
+                {{end}}
+            </select>
+        </form>
+        {{end}}
+    </div>
+</div>
+
+<div class="week-info">
+    <span class="week-label">Week of {{formatDate .WeekStart}}</span>
+</div>
+
+<form id="mealplan-form">
+    <input type="hidden" name="week_start" value="{{.WeekStart}}">
+
+    <div class="mealplan-grid">
+        {{range $i, $slots := .Days}}
+        <div class="day-column">
+            <h3 class="day-header">{{dayName $i}}</h3>
+
+            {{range $slot := $slots}}
+            <div class="meal-slot">
+                <div class="meal-label">{{$slot.MealType}}</div>
+                <div class="meal-content">
+                    {{if $slot.Entry}}
+                    <div class="meal-recipe">
+                        <span class="recipe-name">{{$slot.Entry.RecipeName}}</span>
+                        <div class="meal-meta">
+                            <span class="portions">{{$slot.Entry.Portions}}x</span>
+                        </div>
+                    </div>
+                    <div class="meal-controls">
+                        <select name="recipe_id" class="recipe-select" data-entry-id="{{$slot.Entry.ID}}">
+                            <option value="0">-- Remove --</option>
+                            {{range $.Recipes}}
+                            <option value="{{.ID}}" {{selected (printf "%d" .ID) (printf "%d" $slot.Entry.RecipeID)}}>{{.Name}}</option>
+                            {{end}}
+                        </select>
+                        <input type="number" name="portions" value="{{$slot.Entry.Portions}}" min="1" class="portions-input" title="Number of portions">
+                        <input type="hidden" name="entry_id" value="{{$slot.Entry.ID}}">
+                        <input type="hidden" name="day_of_week" value="{{$slot.Entry.DayOfWeek}}">
+                        <input type="hidden" name="meal_type" value="{{$slot.Entry.MealType}}">
+                    </div>
+                    {{else}}
+                    <div class="meal-controls meal-add">
+                        <select name="recipe_id" class="recipe-select" data-entry-id="0">
+                            <option value="0">-- Add Recipe --</option>
+                            {{range $.Recipes}}
+                            <option value="{{.ID}}">{{.Name}}</option>
+                            {{end}}
+                        </select>
+                        <input type="number" name="portions" value="1" min="1" class="portions-input" title="Number of portions">
+                        <input type="hidden" name="entry_id" value="0">
+                        <input type="hidden" name="day_of_week" value="{{$i}}">
+                        <input type="hidden" name="meal_type" value="{{$slot.MealType}}">
+                    </div>
+                    {{end}}
+                </div>
+            </div>
+            {{end}}
+        </div>
+        {{end}}
+    </div>
+</form>
+
+<div class="page-actions">
+    <a href="/grocery?week={{.WeekStart}}" class="btn btn-primary">View Grocery List</a>
+</div>
+{{end}}
+
+{{define "grocery_content"}}
+<div class="page-header">
+    <h1>Grocery List</h1>
+    <div>
+        {{if .Weeks}}
+        <form method="GET" action="/grocery" class="inline">
+            <label for="week-select">Week:</label>
+            <select id="week-select" name="week" onchange="this.form.submit()">
+                {{range .Weeks}}
+                <option value="{{.}}" {{selected . $.WeekStart}}>{{formatDate .}}</option>
+                {{end}}
+            </select>
+        </form>
+        {{end}}
+    </div>
+</div>
+
+<div class="week-info">
+    <span class="week-label">Week of {{formatDate .WeekStart}}</span>
+</div>
+
+<div class="grocery-actions">
+    <form action="/grocery/generate" method="POST" class="inline">
+        <input type="hidden" name="week_start" value="{{.WeekStart}}">
+        <button type="submit" class="btn btn-primary">Regenerate from Meal Plan</button>
+    </form>
+    <a href="/mealplan?week={{.WeekStart}}" class="btn">Back to Meal Plan</a>
+</div>
+
+{{if .Items}}
+<div class="grocery-stats">
+    {{.CheckedItems}} / {{.TotalItems}} items checked
+</div>
+
+<ul class="grocery-list">
+    {{range .Items}}
+    <li class="grocery-item {{if .Checked}}checked{{end}}">
+        <form action="/grocery/toggle/{{.ID}}" method="POST" class="inline">
+            <input type="hidden" name="redirect" value="{{$.WeekStart}}">
+            <button type="submit" class="checkbox-btn {{if .Checked}}checked{{end}}">
+                {{if .Checked}}&#10004;{{else}}&#9744;{{end}}
+            </button>
+        </form>
+        <span class="item-name">{{.Name}}</span>
+        {{if or .Amount .Unit}}
+        <span class="item-qty">{{formatAmount .Amount}} {{.Unit}}</span>
+        {{end}}
+    </li>
+    {{end}}
+</ul>
+{{else}}
+<p class="empty-state">No grocery items yet. Create a meal plan and click "Regenerate from Meal Plan" to generate your list.</p>
+{{end}}
+{{end}}
