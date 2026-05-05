@@ -294,6 +294,7 @@
         <input type="hidden" name="week_start" value="{{.WeekStart}}">
         <button type="submit" class="btn btn-primary">Regenerate from Meal Plan</button>
     </form>
+    <button type="button" class="btn" id="copy-grocery-btn" onclick="copyGroceryList()">Copy to Clipboard</button>
     <a href="/mealplan?week={{.WeekStart}}" class="btn">Back to Meal Plan</a>
 </div>
 

@@ -53,6 +53,45 @@ function removeIngredientRow(btn) {
     }
 }
 
+function copyGroceryList() {
+    var items = document.querySelectorAll(".grocery-item");
+    if (!items.length) return;
+
+    var lines = [];
+    items.forEach(function (item) {
+        var name = item.querySelector(".item-name");
+        var qty = item.querySelector(".item-qty");
+        var checked = item.classList.contains("checked");
+        if (!name) return;
+        var text = "";
+        if (checked) text = "[x] "; else text = "[ ] ";
+        if (qty) text += qty.textContent.trim() + " ";
+        text += name.textContent.trim();
+        lines.push(text);
+    });
+
+    var text = lines.join("\n");
+    var textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    try {
+        document.execCommand("copy");
+        var btn = document.getElementById("copy-grocery-btn");
+        var original = btn.textContent;
+        btn.textContent = "Copied!";
+        btn.classList.add("btn-primary");
+        setTimeout(function () {
+            btn.textContent = original;
+            btn.classList.remove("btn-primary");
+        }, 1500);
+    } finally {
+        document.body.removeChild(textarea);
+    }
+}
+
 function bindAutoSaveMealPlan() {
     var form = document.getElementById("mealplan-form");
     if (!form) return;
