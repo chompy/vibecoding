@@ -1,0 +1,29 @@
+{% extends "_base.jinja2" %}
+
+{% block title %}Home - NSimpleWebApp{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="/app.css">
+{% endblock %}
+
+{% block content %}
+<h1>Welcome to NSimpleWebApp</h1>
+<p>A simple web framework with Jinja2 templates and Lua scripting.</p>
+
+<h2>Features</h2>
+<ul>
+    <li><a href="/contact">Jinja2 Templates</a> - Reusable HTML blocks with template inheritance</li>
+    <li><a href="/contact/submit">Lua Scripts</a> - Server-side logic with form handling</li>
+    <li>SQLite3 Database - Full database access from Lua scripts</li>
+    <li>Static File Serving</li>
+</ul>
+
+<h2>Try It</h2>
+<p><a href="/contact">Submit a contact form</a> &rarr; stored in SQLite3</p>
+<p><a href="/contact/messages">View stored messages</a> &rarr; JSON API</p>
+
+<h2>Request Info</h2>
+<p>Method: {{ request.method }}</p>
+<p>Path: {{ request.path }}</p>
+<p>User Agent: {{ request.headers.user_agent }}</p>
+{% endblock %}
